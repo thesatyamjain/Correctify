@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Reads text in your active input field to offer a floating tap-to-fix pill using Correctify\'s on-device AI. Never collects or sends data over the network.</string>
+</resources>
