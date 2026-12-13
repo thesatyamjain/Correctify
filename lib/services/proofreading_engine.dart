@@ -27,7 +27,47 @@ class ProofreadResult {
 }
 
 class ProofreadingEngine {
-  /// Fixes text using on-device MediaPipe Gemma if available, or offline rules engine.
+  /// Synchronous zero-latency check for real-time as-you-type Grammarly-style feedback.
+  static ProofreadResult checkSync({
+    required String text,
+    required CorrectionMode mode,
+  }) {
+    final stopwatch = Stopwatch()..start();
+    final cleanInput = text.trim();
+    if (cleanInput.isEmpty) {
+      return ProofreadResult(
+        originalText: text,
+        correctedText: text,
+        usedOnDeviceLlm: false,
+        elapsed: Duration.zero,
+      );
+    }
+    final corrected = _offlineHeuristicProofread(cleanInput, mode);
+    stopwatch.stop();
+    return ProofreadResult(
+      originalText: text,
+      correctedText: corrected,
+      usedOnDeviceLlm: false,
+      elapsed: stopwatch.elapsed,
+    );
+  }
+
+  /// Counts changed words between original and corrected text for live issue badges.
+  static int countChanges(String original, String corrected) {
+    final cleanOrig = original.trim();
+    final cleanCorr = corrected.trim();
+    if (cleanOrig.isEmpty || cleanOrig == cleanCorr) return 0;
+    final origWords = cleanOrig.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final corrWords = cleanCorr.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    var diffs = (origWords.length - corrWords.length).abs();
+    final minLen = origWords.length < corrWords.length ? origWords.length : corrWords.length;
+    for (var i = 0; i < minLen; i++) {
+      if (origWords[i] != corrWords[i]) diffs++;
+    }
+    return diffs < 1 ? 1 : diffs;
+  }
+
+  /// Fixes text using on-device LLM if available, or offline rules engine.
   static Future<ProofreadResult> correctText({
     required String text,
     required CorrectionMode mode,

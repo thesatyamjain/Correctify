@@ -50,6 +50,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   IncomingPayload? _incomingPayload;
   ProofreadResult? _lastResult;
   bool _showDiff = true;
+  Timer? _debounceTimer;
+  int _liveIssueCount = 0;
 
   @override
   void initState() {
@@ -62,9 +64,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _inputController.dispose();
     super.dispose();
+  }
+
+  void _onInputChanged(String value) {
+    _debounceTimer?.cancel();
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _liveIssueCount = 0;
+        _lastResult = null;
+      });
+      return;
+    }
+    setState(() {});
+    _debounceTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      final syncRes = ProofreadingEngine.checkSync(
+        text: trimmed,
+        mode: _selectedMode,
+      );
+      final count = ProofreadingEngine.countChanges(trimmed, syncRes.correctedText);
+      setState(() {
+        _liveIssueCount = count;
+        if (!_isModelReady || !_preferOnDeviceLlm) {
+          _lastResult = syncRes;
+        }
+      });
+    });
   }
 
   @override
@@ -164,6 +194,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       HapticFeedback.selectionClick();
       setState(() {
         _lastResult = res;
+        _liveIssueCount = ProofreadingEngine.countChanges(text, res.correctedText);
         _isProcessing = false;
       });
     } catch (e) {
@@ -509,7 +540,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               controller: _inputController,
               maxLines: 7,
               minLines: 4,
-              onChanged: (_) => setState(() {}),
+              onChanged: _onInputChanged,
               style: TextStyle(
                 color: c.textPrimary,
                 fontSize: 15,
@@ -528,13 +559,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  '${_inputController.text.length} chars',
-                  style: AppTheme.tabular.copyWith(
-                    color: c.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      '${_inputController.text.length} chars',
+                      style: AppTheme.tabular.copyWith(
+                        color: c.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (hasText) ...[
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: ShapeDecoration(
+                          color: _liveIssueCount > 0 ? c.diffRemovedBg : c.accentSoft,
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Text(
+                          _liveIssueCount > 0
+                              ? '$_liveIssueCount ${_liveIssueCount == 1 ? 'fix' : 'fixes'}'
+                              : 'Clean',
+                          style: AppTheme.tabular.copyWith(
+                            color: _liveIssueCount > 0 ? c.diffRemovedText : c.accent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 Row(
                   children: [
@@ -544,9 +599,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         label: 'Clear',
                         onTap: () {
                           HapticFeedback.lightImpact();
+                          _debounceTimer?.cancel();
                           setState(() {
                             _inputController.clear();
                             _lastResult = null;
+                            _liveIssueCount = 0;
                           });
                         },
                       )

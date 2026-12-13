@@ -90,5 +90,15 @@ void main() {
       expect(find.text('INSTANT RULES'), findsOneWidget);
       expect(find.text('Copy Corrected Text'), findsOneWidget);
     });
+
+    testWidgets('live debounced check updates issue pill as user types', (WidgetTester tester) async {
+      await tester.pumpWidget(const CorrectifyApp());
+      await tester.enterText(find.byType(TextField), 'their going to recieve it');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('fix'), findsWidgets);
+      expect(find.text('INSTANT RULES'), findsOneWidget);
+    });
   });
 }

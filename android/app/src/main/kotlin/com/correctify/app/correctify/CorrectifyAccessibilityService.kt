@@ -9,6 +9,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -34,8 +35,10 @@ class CorrectifyAccessibilityService : AccessibilityService() {
     private var layoutParams: WindowManager.LayoutParams? = null
 
     private var activeNode: AccessibilityNodeInfo? = null
+    private var activeTone: OverlayTone = OverlayTone.GRAMMAR
     private var isProcessing = false
     private var hideJob: Job? = null
+    private var scanJob: Job? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -65,6 +68,7 @@ class CorrectifyAccessibilityService : AccessibilityService() {
                 if (currentText.length >= 4) {
                     activeNode = source
                     showOrUpdatePill()
+                    scheduleLiveScan(currentText)
                 } else {
                     hidePill()
                 }
@@ -97,6 +101,31 @@ class CorrectifyAccessibilityService : AccessibilityService() {
         ).toInt()
     }
 
+    private fun scheduleLiveScan(text: String) {
+        if (isProcessing) return
+        scanJob?.cancel()
+        scanJob = serviceScope.launch {
+            delay(280)
+            val count = withContext(Dispatchers.Default) {
+                LlmEngineHolder.countHeuristicFixes(text, activeTone)
+            }
+            updateBadgeState(count)
+        }
+    }
+
+    private fun updateBadgeState(issueCount: Int) {
+        if (isProcessing) return
+        val label = pillLabel ?: return
+        val dotBg = dotView?.background as? GradientDrawable
+        if (issueCount > 0) {
+            label.text = if (issueCount == 1) "1 fix" else "$issueCount fixes"
+            dotBg?.setColor(Color.parseColor("#EF4444"))
+        } else {
+            label.text = activeTone.label
+            dotBg?.setColor(Color.parseColor("#10B981"))
+        }
+    }
+
     private fun showOrUpdatePill() {
         hideJob?.cancel()
         if (pillContainer == null) {
@@ -109,6 +138,7 @@ class CorrectifyAccessibilityService : AccessibilityService() {
 
     private fun hidePill() {
         hideJob?.cancel()
+        scanJob?.cancel()
         val container = pillContainer ?: return
         if (container.windowToken != null) {
             try {
@@ -126,9 +156,9 @@ class CorrectifyAccessibilityService : AccessibilityService() {
         val wm = windowManager ?: return
 
         val bg = GradientDrawable().apply {
-            setColor(Color.parseColor("#14181E"))
+            setColor(Color.parseColor("#13161C"))
             cornerRadius = dp(20).toFloat()
-            setStroke(dp(1), Color.parseColor("#2A313C"))
+            setStroke(dp(1), Color.parseColor("#262C38"))
         }
 
         val dotBg = GradientDrawable().apply {
@@ -145,7 +175,7 @@ class CorrectifyAccessibilityService : AccessibilityService() {
         dotView = dot
 
         val label = TextView(this).apply {
-            text = "Fix"
+            text = activeTone.label
             setTextColor(Color.parseColor("#F3F4F6"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -180,6 +210,7 @@ class CorrectifyAccessibilityService : AccessibilityService() {
         var initialTouchX = 0f
         var initialTouchY = 0f
         var moved = false
+        var downTime = 0L
 
         container.setOnTouchListener { _, event ->
             when (event.action) {
@@ -189,6 +220,7 @@ class CorrectifyAccessibilityService : AccessibilityService() {
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     moved = false
+                    downTime = System.currentTimeMillis()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -207,7 +239,12 @@ class CorrectifyAccessibilityService : AccessibilityService() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        triggerFix()
+                        val elapsed = System.currentTimeMillis() - downTime
+                        if (elapsed >= ViewConfiguration.getLongPressTimeout()) {
+                            cycleTone()
+                        } else {
+                            triggerFix()
+                        }
                     }
                     true
                 }
@@ -223,6 +260,17 @@ class CorrectifyAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun cycleTone() {
+        val values = OverlayTone.values()
+        activeTone = values[(activeTone.ordinal + 1) % values.size]
+        pillLabel?.text = activeTone.label
+        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: activeNode
+        val text = node?.text?.toString() ?: ""
+        if (text.trim().length >= 4) {
+            scheduleLiveScan(text)
+        }
+    }
+
     private fun triggerFix() {
         if (isProcessing) return
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: activeNode
@@ -235,11 +283,11 @@ class CorrectifyAccessibilityService : AccessibilityService() {
         if (currentText.trim().length < 2) return
 
         isProcessing = true
-        pillLabel?.text = "Fixing..."
+        pillLabel?.text = "Polishing..."
 
         serviceScope.launch {
             val corrected = withContext(Dispatchers.Default) {
-                LlmEngineHolder.proofreadForOverlay(applicationContext, currentText)
+                LlmEngineHolder.proofreadForOverlay(applicationContext, currentText, activeTone)
             }
 
             if (corrected != currentText) {
@@ -248,15 +296,22 @@ class CorrectifyAccessibilityService : AccessibilityService() {
                 }
                 node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 pillLabel?.text = "Fixed"
+                (dotView?.background as? GradientDrawable)?.setColor(Color.parseColor("#10B981"))
             } else {
                 pillLabel?.text = "Clean"
+                (dotView?.background as? GradientDrawable)?.setColor(Color.parseColor("#10B981"))
             }
 
             isProcessing = false
             hideJob?.cancel()
             hideJob = serviceScope.launch {
                 delay(1600)
-                pillLabel?.text = "Fix"
+                val latest = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.text?.toString() ?: ""
+                if (latest.trim().length >= 4) {
+                    scheduleLiveScan(latest)
+                } else {
+                    pillLabel?.text = activeTone.label
+                }
             }
         }
     }

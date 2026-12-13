@@ -4,9 +4,16 @@ import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import java.io.File
 
+enum class OverlayTone(val label: String, val instruction: String) {
+    GRAMMAR("Grammar", "Fix all grammatical mistakes, spelling errors, and punctuation. Maintain original meaning."),
+    FORMAL("Formal", "Rewrite professionally for a corporate context. Enhance vocabulary, eliminate colloquialisms."),
+    CONCISE("Concise", "Make this text as concise and punchy as possible. Cut all filler and redundancies."),
+    CASUAL("Casual", "Make this sound friendly, authentic, and naturally conversational.")
+}
+
 /**
  * Process-wide singleton holding the MediaPipe LlmInference instance so MainActivity
- * and CorrectifyAccessibilityService share memory without loading Gemma 2B twice.
+ * and CorrectifyAccessibilityService share memory without loading the model twice.
  */
 object LlmEngineHolder {
     private const val MODEL_FILE_NAME = "qwen2.5-0.5b-instruct.task"
@@ -21,6 +28,12 @@ object LlmEngineHolder {
     private val lock = Any()
 
     fun isLoaded(): Boolean = llmInference != null
+
+    fun isModelAvailable(context: Context): Boolean {
+        if (llmInference != null) return true
+        val file = File(context.applicationContext.filesDir.parentFile, "app_flutter/models/$MODEL_FILE_NAME")
+        return file.exists() && file.length() > MIN_MODEL_BYTES
+    }
 
     fun init(context: Context, modelPath: String): Boolean {
         val file = File(modelPath)
@@ -54,9 +67,27 @@ object LlmEngineHolder {
     }
 
     /**
-     * Proofreads text using on-device Gemma if downloaded, or instant offline rules.
+     * Fast (~1ms) offline check for Grammarly-style live issue badge count.
      */
-    fun proofreadForOverlay(context: Context, rawText: String): String {
+    fun countHeuristicFixes(rawText: String, tone: OverlayTone = OverlayTone.GRAMMAR): Int {
+        val clean = rawText.trim()
+        if (clean.length < 4) return 0
+        val fixed = heuristicProofread(clean, tone)
+        if (fixed == clean) return 0
+        val origWords = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val fixedWords = fixed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        var diffs = kotlin.math.abs(origWords.size - fixedWords.size)
+        val minLen = kotlin.math.min(origWords.size, fixedWords.size)
+        for (i in 0 until minLen) {
+            if (origWords[i] != fixedWords[i]) diffs++
+        }
+        return diffs.coerceAtLeast(1)
+    }
+
+    /**
+     * Proofreads text using on-device LLM if downloaded, or instant offline rules.
+     */
+    fun proofreadForOverlay(context: Context, rawText: String, tone: OverlayTone = OverlayTone.GRAMMAR): String {
         val cleanInput = rawText.trim()
         if (cleanInput.isEmpty()) return rawText
 
@@ -65,14 +96,14 @@ object LlmEngineHolder {
         val engine = llmInference
         if (engine != null) {
             try {
-                val prompt = buildGrammarPrompt(cleanInput)
+                val prompt = buildPrompt(cleanInput, tone)
                 val out = sanitizeModelOutput(engine.generateResponse(prompt))
                 if (out.isNotEmpty()) return out
             } catch (_: Exception) {
                 // Fall through to instant heuristic engine
             }
         }
-        return heuristicProofread(cleanInput)
+        return heuristicProofread(cleanInput, tone)
     }
 
     private fun ensureModelIfDownloaded(context: Context) {
@@ -87,9 +118,9 @@ object LlmEngineHolder {
         }
     }
 
-    private fun buildGrammarPrompt(input: String): String {
+    private fun buildPrompt(input: String, tone: OverlayTone): String {
         return "<|im_start|>user\n" +
-            "You are an expert writing and proofreading assistant. Fix all grammatical mistakes, spelling errors, and punctuation. Maintain original meaning.\n" +
+            "You are an expert writing and proofreading assistant. ${tone.instruction}\n" +
             "Output strictly the corrected text. Do NOT add preamble, quotes, explanations, or notes.\n\n" +
             "Text:\n\"\"\"\n$input\n\"\"\"<|im_end|>\n" +
             "<|im_start|>assistant\n"
@@ -111,7 +142,7 @@ object LlmEngineHolder {
         return out.trim()
     }
 
-    private fun heuristicProofread(input: String): String {
+    private fun heuristicProofread(input: String, tone: OverlayTone): String {
         var text = input
         val rules = listOf(
             Regex("\\b(their|there)\\s+(going to|able to|planning to)\\b", RegexOption.IGNORE_CASE) to "they're $2",
@@ -147,6 +178,19 @@ object LlmEngineHolder {
         if (text.isNotEmpty() && !text.last().let { it == '.' || it == '!' || it == '?' }) {
             text = "$text."
         }
-        return text
+        if (tone == OverlayTone.CONCISE) {
+            text = text
+                .replace(Regex("\\bin order to\\b", RegexOption.IGNORE_CASE), "to")
+                .replace(Regex("\\bdue to the fact that\\b", RegexOption.IGNORE_CASE), "because")
+                .replace(Regex("\\bat this point in time\\b", RegexOption.IGNORE_CASE), "now")
+        } else if (tone == OverlayTone.FORMAL) {
+            text = text
+                .replace(Regex("\\bdon't\\b", RegexOption.IGNORE_CASE), "do not")
+                .replace(Regex("\\bcan't\\b", RegexOption.IGNORE_CASE), "cannot")
+                .replace(Regex("\\bwon't\\b", RegexOption.IGNORE_CASE), "will not")
+                .replace(Regex("\\bgonna\\b", RegexOption.IGNORE_CASE), "going to")
+                .replace(Regex("\\bwanna\\b", RegexOption.IGNORE_CASE), "want to")
+        }
+        return text.replace(Regex("[ \\t]{2,}"), " ").trim()
     }
 }
