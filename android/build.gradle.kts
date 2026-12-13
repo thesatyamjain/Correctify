@@ -5,7 +5,7 @@ allprojects {
     }
 }
 
-val customBuildDir = System.getenv("CORRECTIFY_BUILD_DIR")?.takeIf { it.isNotBlank() }?.let { file(it) }
+val customBuildDir = System.getenv("CORRECTIFY_BUILD_DIR")?.trim()?.takeIf { it.isNotBlank() }?.let { file(it) }
 val rootBuildDir: File = customBuildDir ?: rootProject.layout.buildDirectory.dir("../../build").get().asFile
 rootBuildDir.mkdirs()
 

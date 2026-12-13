@@ -9,7 +9,7 @@ import java.io.File
  * and CorrectifyAccessibilityService share memory without loading Gemma 2B twice.
  */
 object LlmEngineHolder {
-    private const val MODEL_FILE_NAME = "gemma-2b-it-cpu-int4.bin"
+    private const val MODEL_FILE_NAME = "qwen2.5-0.5b-instruct.task"
     private const val MIN_MODEL_BYTES = 100L * 1024L * 1024L
 
     @Volatile
@@ -88,15 +88,15 @@ object LlmEngineHolder {
     }
 
     private fun buildGrammarPrompt(input: String): String {
-        return "<start_of_turn>user\n" +
+        return "<|im_start|>user\n" +
             "You are an expert writing and proofreading assistant. Fix all grammatical mistakes, spelling errors, and punctuation. Maintain original meaning.\n" +
             "Output strictly the corrected text. Do NOT add preamble, quotes, explanations, or notes.\n\n" +
-            "Text:\n\"\"\"\n$input\n\"\"\"<end_of_turn>\n" +
-            "<start_of_turn>model\n"
+            "Text:\n\"\"\"\n$input\n\"\"\"<|im_end|>\n" +
+            "<|im_start|>assistant\n"
     }
 
     private fun sanitizeModelOutput(raw: String): String {
-        var out = raw.trim()
+        var out = raw.replace("<|im_end|>", "").replace("<|endoftext|>", "").trim()
         if (out.length >= 2 && ((out.startsWith("\"") && out.endsWith("\"")) || (out.startsWith("'") && out.endsWith("'")))) {
             out = out.substring(1, out.length - 1).trim()
         }

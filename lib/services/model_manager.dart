@@ -12,12 +12,11 @@ enum ModelStatus {
 }
 
 class ModelManager {
-  // Model identifier & default direct link (Gemma-2B MediaPipe Task bundle)
-  static const String modelFileName = 'gemma-2b-it-cpu-int4.bin';
-  
-  // Default mirror URL for Gemma 2B MediaPipe task file (hosted on Google Storage / HuggingFace)
+  // Open-access MediaPipe GenAI .task bundle (Apache 2.0, no auth token required)
+  static const String modelFileName = 'qwen2.5-0.5b-instruct.task';
+
   static const String defaultModelUrl =
-      'https://storage.googleapis.com/mediapipe-models/llm_inference/gemma-2b-it-cpu-int4.bin';
+      'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task';
 
   static Future<String> getModelPath() async {
     final dir = await getApplicationDocumentsDirectory();

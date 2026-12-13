@@ -114,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() {
       _isDownloading = true;
       _downloadProgress = 0.0;
-      _statusMessage = 'Downloading Gemma 2B on-device model...';
+      _statusMessage = 'Downloading Qwen 2.5 (0.5B) on-device model...';
     });
 
     try {
@@ -299,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          _isModelReady ? 'GEMMA 2B' : 'OFFLINE',
+                          _isModelReady ? 'LOCAL LLM' : 'OFFLINE',
                           style: TextStyle(
                             color: _isModelReady ? c.accent : c.textSecondary,
                             fontSize: 10,
@@ -683,7 +683,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             shape: const StadiumBorder(),
                           ),
                           child: Text(
-                            result.usedOnDeviceLlm ? 'GEMMA 2B' : 'INSTANT RULES',
+                            result.usedOnDeviceLlm ? 'LOCAL LLM' : 'INSTANT RULES',
                             style: TextStyle(
                               color: c.accent,
                               fontSize: 10,
@@ -855,7 +855,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Gemma 2B (int4)',
+                                      'Qwen 2.5 (0.5B int8)',
                                       style: TextStyle(
                                         color: c.textPrimary,
                                         fontWeight: FontWeight.w600,
@@ -864,7 +864,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      _isModelReady ? 'Ready for offline inference' : 'Not downloaded (~1.3 GB)',
+                                      _isModelReady ? 'Ready for offline inference' : 'Not downloaded (~521 MB)',
                                       style: TextStyle(
                                         color: _isModelReady ? c.accent : c.textMuted,
                                         fontSize: 12,

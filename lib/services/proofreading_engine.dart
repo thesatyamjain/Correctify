@@ -92,15 +92,15 @@ class ProofreadingEngine {
         break;
     }
 
-    return '<start_of_turn>user\n'
+    return '<|im_start|>user\n'
         'You are an expert writing and proofreading assistant. $instruction\n'
         'Output strictly the corrected text. Do NOT add preamble, quotes, explanations, or notes.\n\n'
-        'Text:\n"""\n$input\n"""<end_of_turn>\n'
-        '<start_of_turn>model\n';
+        'Text:\n"""\n$input\n"""<|im_end|>\n'
+        '<|im_start|>assistant\n';
   }
 
   static String _sanitizeModelOutput(String raw) {
-    var out = raw.trim();
+    var out = raw.replaceAll('<|im_end|>', '').replaceAll('<|endoftext|>', '').trim();
     // Strip leading/trailing quotes if the model wrapped the result
     if ((out.startsWith('"') && out.endsWith('"')) || (out.startsWith('\'') && out.endsWith('\''))) {
       if (out.length >= 2) {
