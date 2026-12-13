@@ -1,10 +1,19 @@
-name: Release APK
+name: Auto Tag & Release APK
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semver bump (patch, minor, major)"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
@@ -14,6 +23,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next semver tag
+        id: tag
+        run: |
+          LATEST=$(git tag -l "v*" --sort=-v:refname | head -n 1)
+          if [ -z "$LATEST" ]; then
+            NEXT="v0.1.0"
+          else
+            VER=${LATEST#v}
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+            BUMP="${{ github.event.inputs.bump || 'patch' }}"
+            if [ "$BUMP" = "major" ]; then
+              MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+            elif [ "$BUMP" = "minor" ]; then
+              MINOR=$((MINOR + 1)); PATCH=0
+            else
+              PATCH=$((PATCH + 1))
+            fi
+            NEXT="v${MAJOR}.${MINOR}.${PATCH}"
+          fi
+          echo "next_tag=$NEXT" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -34,8 +66,10 @@ jobs:
       - name: Prepare release APK
         run: cp build/app/outputs/flutter-apk/app-release.apk Correctify-arm64.apk
 
-      - name: Publish GitHub Release
+      - name: Push tag and publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.next_tag }}
+          name: Correctify ${{ steps.tag.outputs.next_tag }}
           files: Correctify-arm64.apk
           generate_release_notes: true
