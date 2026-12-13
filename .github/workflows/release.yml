@@ -1,12 +1,16 @@
-name: Auto Tag & Release APK
+name: Release
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - ".github/**"
   workflow_dispatch:
     inputs:
       bump:
-        description: "Semver bump (patch, minor, major)"
+        description: "Semver bump"
         required: false
         default: "patch"
         type: choice
@@ -17,6 +21,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -29,23 +37,22 @@ jobs:
       - name: Compute next semver tag
         id: tag
         run: |
-          LATEST=$(git tag -l "v*" --sort=-v:refname | head -n 1)
+          LATEST=$(git tag -l "v[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname | head -n 1)
           if [ -z "$LATEST" ]; then
             NEXT="v0.1.0"
           else
             VER=${LATEST#v}
             IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
             BUMP="${{ github.event.inputs.bump || 'patch' }}"
-            if [ "$BUMP" = "major" ]; then
-              MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
-            elif [ "$BUMP" = "minor" ]; then
-              MINOR=$((MINOR + 1)); PATCH=0
-            else
-              PATCH=$((PATCH + 1))
-            fi
+            case "$BUMP" in
+              major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+              minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+              *) PATCH=$((PATCH + 1)) ;;
+            esac
             NEXT="v${MAJOR}.${MINOR}.${PATCH}"
           fi
-          echo "next_tag=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -58,18 +65,73 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Configure release keystore (if secrets provided)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
+            {
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyPassword=$KEY_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "storeFile=../keystore.jks"
+            } > android/key.properties
+            echo "signed=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=debug" >> "$GITHUB_OUTPUT"
+          fi
+
       - run: flutter pub get
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
-      - run: flutter build apk --release --target-platform android-arm64
 
-      - name: Prepare release APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk Correctify-arm64.apk
+      - name: Build versioned ARM64 release APK
+        run: >
+          flutter build apk --release
+          --target-platform android-arm64
+          --build-name="${{ steps.tag.outputs.version }}"
+          --build-number="${{ github.run_number }}"
 
-      - name: Push tag and publish GitHub Release
+      - name: Clean up keystore secrets
+        if: always()
+        run: rm -f android/keystore.jks android/key.properties
+
+      - name: Package APK and SHA-256 checksum
+        id: pkg
+        run: |
+          APK="Correctify-${{ steps.tag.outputs.tag }}-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          sha256sum "$APK" > "${APK}.sha256"
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "${APK}.sha256")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.apk }}
+          path: |
+            ${{ steps.pkg.outputs.apk }}
+            ${{ steps.pkg.outputs.apk }}.sha256
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.next_tag }}
-          name: Correctify ${{ steps.tag.outputs.next_tag }}
-          files: Correctify-arm64.apk
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Correctify ${{ steps.tag.outputs.tag }}
+          files: |
+            ${{ steps.pkg.outputs.apk }}
+            ${{ steps.pkg.outputs.apk }}.sha256
           generate_release_notes: true
+          body: |
+            ### Downloads (`arm64-v8a`)
+            - **APK:** `${{ steps.pkg.outputs.apk }}` (signing: `${{ steps.signing.outputs.signed }}`)
+            - **SHA-256:** `${{ steps.pkg.outputs.sha256 }}`
+
+            ### Install on Android
+            1. Download and install the APK (`adb install -r ${{ steps.pkg.outputs.apk }}`).
+            2. *(Optional)* For Live Floating Assistant on Android 13+, open **Settings → Apps → Correctify → ⋮ → Allow restricted settings**, then enable **Correctify Live Assistant** in Accessibility.
